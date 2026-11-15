@@ -163,6 +163,19 @@ export default function Welcome({
         }
     }, [hasRecentStatus, start, stop]);
 
+    // Updating this app rebuilds its own assets. Inertia keeps the current page
+    // when a background poll meets the new asset version, so every poll after
+    // the build would be dropped and the progress would freeze
+    useEffect(
+        () =>
+            router.on('location', (event) => {
+                if (event.detail.versionChange) {
+                    window.location.reload();
+                }
+            }),
+        [],
+    );
+
     function handleViewChange(next: ViewKey) {
         setSelected([]);
         setView(next);
