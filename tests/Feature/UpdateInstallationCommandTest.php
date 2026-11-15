@@ -2,6 +2,7 @@
 
 use App\Models\Installation;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 
 it('runs all update steps and marks installation as completed', function () {
     Process::fake(['*' => Process::result('ok')]);
@@ -91,4 +92,58 @@ it('does not leak this application\'s database config into the project', functio
         && $process->environment['DB_CONNECTION'] === false
         && $process->environment['APP_KEY'] === false
         && $process->environment['PATH'] !== false);
+});
+
+it('holds its own update back while another installation is busy', function (string $busyState) {
+    Sleep::fake();
+    Process::fake(['*' => Process::result('ok')]);
+
+    $other = Installation::factory()->{$busyState}()->create();
+    $self = Installation::factory()->thisApplication()->create();
+
+    Sleep::whenFakingSleep(function () use ($other, $self) {
+        Process::assertNothingRan();
+        expect($self->fresh()->current_step)->toBe('Waiting for others');
+
+        $other->update(['status' => 'completed']);
+    });
+
+    $this->artisan('app:update-installation', ['id' => $self->id])
+        ->assertSuccessful();
+
+    Sleep::assertSleptTimes(1);
+    Process::assertRan('composer update');
+    expect($self->fresh()->status)->toBe('completed');
+})->with([
+    'updating' => 'running',
+    'pushing' => 'pushing',
+]);
+
+it('updates any other installation without waiting', function () {
+    Sleep::fake();
+    Process::fake(['*' => Process::result('ok')]);
+
+    Installation::factory()->running()->create();
+    $installation = Installation::factory()->create();
+
+    $this->artisan('app:update-installation', ['id' => $installation->id])
+        ->assertSuccessful();
+
+    Sleep::assertNeverSlept();
+});
+
+it('stops waiting after 30 minutes for an installation that never finishes', function () {
+    $this->freezeTime();
+    Sleep::fake(syncWithCarbon: true);
+    Process::fake(['*' => Process::result('ok')]);
+
+    Installation::factory()->running()->create();
+    $self = Installation::factory()->thisApplication()->create();
+    $startedAt = now();
+
+    $this->artisan('app:update-installation', ['id' => $self->id])
+        ->assertSuccessful();
+
+    expect($self->fresh()->status)->toBe('completed');
+    expect((int) $startedAt->diffInMinutes(now()))->toBe(30);
 });

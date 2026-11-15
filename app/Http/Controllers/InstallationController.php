@@ -184,9 +184,12 @@ class InstallationController extends Controller
      */
     public function updateAll(): RedirectResponse
     {
+        // This application goes last, so every other installation is already
+        // marked as running by the time its own update checks whether to wait
         $installations = Installation::query()
             ->where('hidden', false)
-            ->get();
+            ->get()
+            ->sortBy(fn (Installation $installation): bool => $installation->isSelf());
 
         foreach ($installations as $installation) {
             $installation->update(['status' => 'running', 'progress' => 0, 'current_step' => null, 'output' => null]);
@@ -235,7 +238,6 @@ class InstallationController extends Controller
 
         $directories = collect(File::directories($herdPath))
             ->map(fn (string $path) => basename($path))
-            ->filter(fn (string $name) => $name !== 'update')
             ->filter(fn (string $name) => File::exists($herdPath.'/'.$name.'/artisan'))
             ->values();
 

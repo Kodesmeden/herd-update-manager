@@ -75,6 +75,19 @@ it('shows hidden installations when requested', function () {
         );
 });
 
+it('lists the update manager itself when it lives in the Herd directory', function () {
+    fakeSyncFor([
+        Installation::factory()->make(['name' => 'update', 'path' => config('herd.path').'/update']),
+    ]);
+
+    $this->get(route('home'))
+        ->assertSuccessful()
+        ->assertInertia(fn ($page) => $page
+            ->has('installations', 1)
+            ->where('installations.0.name', 'update')
+        );
+});
+
 it('keeps known installations when the Herd directory is unavailable', function () {
     Installation::factory()->count(2)->create();
 
@@ -222,6 +235,18 @@ it('sets all visible installations to running on update all', function () {
     expect($this->backgroundCommands())
         ->toHaveCount(3)
         ->each->toMatchArray(['command' => 'app:update-installation']);
+});
+
+it('starts its own update last on update all', function () {
+    $self = Installation::factory()->thisApplication()->create();
+    Installation::factory()->count(2)->create();
+
+    $this->post(route('installations.update-all'))
+        ->assertRedirect();
+
+    expect($this->backgroundCommands())
+        ->toHaveCount(3)
+        ->{2}->toBe(['command' => 'app:update-installation', 'installation_id' => $self->id]);
 });
 
 it('sets all visible installations to pushing on push all', function () {

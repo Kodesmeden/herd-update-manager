@@ -22,6 +22,14 @@ class Installation extends Model
     ];
 
     /**
+     * Whether this installation is the update manager itself.
+     */
+    public function isSelf(): bool
+    {
+        return realpath($this->path) === realpath(base_path());
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

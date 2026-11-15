@@ -40,6 +40,25 @@ class InstallationFactory extends Factory
     }
 
     /**
+     * Make the installation the update manager itself.
+     */
+    public function thisApplication(): static
+    {
+        return $this->state([
+            'name' => basename(base_path()),
+            'path' => base_path(),
+        ]);
+    }
+
+    /**
+     * Mark the installation as pushing.
+     */
+    public function pushing(): static
+    {
+        return $this->state(['status' => 'pushing']);
+    }
+
+    /**
      * Mark the installation as running.
      */
     public function running(): static
