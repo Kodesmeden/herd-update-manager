@@ -1,8 +1,17 @@
 <?php
 
 use App\Models\Installation;
+use App\Models\Section;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
+use Illuminate\Support\Str;
+
+beforeEach(function () {
+    // Keep the Composer slots away from the ones a real update may be holding
+    config()->set('cache.stores.file', ['driver' => 'array']);
+});
 
 it('runs all update steps and marks installation as completed', function () {
     Process::fake(['*' => Process::result('ok')]);
@@ -147,3 +156,76 @@ it('stops waiting after 30 minutes for an installation that never finishes', fun
     expect($self->fresh()->status)->toBe('completed');
     expect((int) $startedAt->diffInMinutes(now()))->toBe(30);
 });
+
+it('waits for a free slot when four other composer updates are running', function () {
+    Sleep::fake();
+    Process::fake(['*' => Process::result('ok')]);
+
+    $slots = collect(range(1, 4))->map(fn (int $slot) => Cache::store('file')->lock('composer-update'.$slot, 60));
+    $slots->each->get();
+
+    $installation = Installation::factory()->create();
+
+    Sleep::whenFakingSleep(function () use ($slots, $installation) {
+        Process::assertNothingRan();
+        expect($installation->fresh()->current_step)->toBe('Waiting for Composer');
+
+        $slots->first()->release();
+    });
+
+    $this->artisan('app:update-installation', ['id' => $installation->id])
+        ->assertSuccessful();
+
+    Sleep::assertSleptTimes(1);
+    Process::assertRan('composer update');
+    expect($installation->fresh()->status)->toBe('completed');
+});
+
+it('frees its composer slot when composer update fails', function () {
+    Process::fake(['composer update' => Process::result(errorOutput: 'curl error 28', exitCode: 1)]);
+
+    $installation = Installation::factory()->create();
+
+    $this->artisan('app:update-installation', ['id' => $installation->id])
+        ->assertFailed();
+
+    expect(Cache::store('file')->lock('composer-update1', 60)->get())->toBeTrue();
+});
+
+it('runs only the steps that fit a section project', function (array $files, array $commands) {
+    Process::fake(['*' => Process::result('ok')]);
+    $path = sys_get_temp_dir().'/herd-section-project-'.Str::random(12);
+
+    foreach ($files as $name => $contents) {
+        File::ensureDirectoryExists(dirname($path.'/'.$name));
+        File::put($path.'/'.$name, $contents);
+    }
+
+    $plugin = Installation::factory()->for(Section::factory())->create(['path' => $path]);
+
+    $this->artisan('app:update-installation', ['id' => $plugin->id])->assertSuccessful();
+
+    File::deleteDirectory($path);
+
+    $ran = [];
+    Process::assertRanTimes(function ($process) use (&$ran) {
+        $ran[] = $process->command;
+
+        return true;
+    }, count($commands));
+
+    expect($ran)->toBe($commands);
+    expect($plugin->fresh())->status->toBe('completed')->progress->toBe(100);
+})->with([
+    'no manifests' => [['plugin.php' => '<?php'], []],
+    'composer only' => [['composer.json' => '{}'], ['composer update']],
+    'vendor shipped without dev packages' => [
+        ['composer.json' => '{}', 'vendor/composer/installed.json' => '{"packages": [], "dev": false}'],
+        ['composer update --no-dev'],
+    ],
+    'npm without a build script' => [['package.json' => '{}'], ['npm update --no-audit --no-fund']],
+    'composer and npm with a build script' => [
+        ['composer.json' => '{}', 'package.json' => '{"scripts": {"build": "vite build"}}'],
+        ['composer update', 'npm update --no-audit --no-fund', 'npm run build'],
+    ],
+]);

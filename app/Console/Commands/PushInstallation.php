@@ -29,6 +29,10 @@ class PushInstallation extends Command
             'output' => null,
         ]);
 
+        if (! $repository->isRepository()) {
+            return $this->markFailed($installation, 'This folder is not the root of its own git repository, so nothing was committed.');
+        }
+
         // Stage all changes
         $addResult = $repository->stageAll();
         $output .= $addResult->output().$addResult->errorOutput();

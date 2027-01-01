@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Installation;
 use App\Support\GitRepository;
+use App\Support\WordPressHeader;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\File;
 
@@ -15,9 +16,11 @@ class AppInfoController extends Controller
     public function show(Installation $installation): JsonResponse
     {
         $path = $installation->path;
+        $header = $installation->section_id === null ? null : WordPressHeader::read($path);
 
         return response()->json([
-            'app_name' => $this->resolveAppName($path),
+            'app_name' => $header['name'] ?? $this->resolveAppName($path),
+            'version' => $header['version'] ?? null,
             'laravel_version' => $this->resolveLaravelVersion($path),
             'git' => (new GitRepository($path))->info(),
         ]);

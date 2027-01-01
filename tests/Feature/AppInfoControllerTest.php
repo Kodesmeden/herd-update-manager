@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Installation;
+use App\Models\Section;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
@@ -161,3 +162,17 @@ it('returns 404 for an installation that does not exist', function () {
     $this->getJson(route('installations.app-info', 999))
         ->assertNotFound();
 });
+
+it('returns the name and version a WordPress project in a section declares', function (string $file, string $contents) {
+    fakeNonRepository();
+    $installation = installationWithFiles(['index.php' => '<?php // Silence is golden.', $file => $contents]);
+    $installation->section()->associate(Section::factory()->create())->save();
+
+    $this->getJson(route('installations.app-info', $installation))
+        ->assertSuccessful()
+        ->assertJsonPath('app_name', 'Acme Toolkit')
+        ->assertJsonPath('version', '2.4.1');
+})->with([
+    'plugin' => ['toolkit.php', "<?php\n/**\n * Plugin Name: Acme Toolkit\n * Version: 2.4.1\n */"],
+    'theme' => ['style.css', "/*\nTheme Name: Acme Toolkit\nVersion: 2.4.1\n*/"],
+]);

@@ -5,6 +5,7 @@ A web dashboard for managing updates across all your Laravel projects running on
 ## Features
 
 - **Batch updates** - Run `composer update`, `npm update`, `npm run build`, and cache clearing across all projects in parallel
+- **Custom sections** - Add your own tabs next to the Laravel sites, such as WordPress plugins or themes, and pick which projects each one shows
 - **Git management** - Fetch, switch branches, create branches, and view repository status per project
 - **Push and commit** - Stage, commit, and push changes with a custom message for one or all projects
 - **Pull requests** - Create, check status, and merge PRs directly from the dashboard (requires GitHub CLI)
@@ -73,6 +74,12 @@ php artisan test --compact
 ## How it works
 
 The app scans the Herd directory (`~/Herd` on macOS, `~\Herd` on Windows) for Laravel projects and stores them as installations in a local SQLite database. When you trigger an update or push, it spawns background processes using Herd's bundled PHP and Node binaries, so each project runs with the correct runtime versions. Progress and output are tracked in the database and polled by the frontend every two seconds.
+
+### Custom sections
+
+Click **New section**, choose a folder and tick the projects to show. WordPress plugin and theme folders in the Herd directory are suggested automatically, and any other folder works by typing its path. Projects with their own git repository are ticked for you.
+
+An update runs only what fits the project: Composer when there is a `composer.json`, npm when there is a `package.json`, and a build when it has a `build` script. If the installed `vendor` directory was built without dev packages, it stays that way. Pushing requires the project folder to be the root of its own git repository.
 
 ## License
 

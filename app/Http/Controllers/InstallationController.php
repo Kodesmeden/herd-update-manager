@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Ai\Agents\CommitMessageAgent;
 use App\Models\Installation;
+use App\Models\Section;
 use App\Support\BackgroundCommand;
 use App\Support\GitRepository;
 use App\Support\HerdEnvironment;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\File;
@@ -18,11 +20,14 @@ class InstallationController extends Controller
     public function __construct(private readonly BackgroundCommand $background) {}
 
     /**
-     * List all Herd installations, syncing with filesystem.
+     * List the installations of one section, syncing with filesystem.
      */
     public function index(): Response
     {
         $this->syncInstallations();
+        $this->removeMissingProjects();
+
+        $section = Section::query()->find($this->sectionId());
 
         Installation::query()
             ->where('status', 'completed')
@@ -31,7 +36,7 @@ class InstallationController extends Controller
 
         $showHidden = (bool) request()->query('show_hidden');
 
-        $query = Installation::query()->orderBy('name');
+        $query = Installation::query()->inSection($section?->id)->orderBy('name');
 
         if (! $showHidden) {
             $query->where('hidden', false);
@@ -40,37 +45,44 @@ class InstallationController extends Controller
         return Inertia::render('welcome', [
             'installations' => $query->get(),
             'showHidden' => $showHidden,
-            'hiddenCount' => Installation::query()->where('hidden', true)->count(),
-            'herdPath' => $this->herdPathForDisplay(),
+            'hiddenCount' => Installation::query()->inSection($section?->id)->where('hidden', true)->count(),
+            'sections' => Section::query()->orderBy('id')->get(['id', 'name']),
+            'activeSectionId' => $section?->id,
+            'herdPath' => HerdEnvironment::shortenHome((string) config('herd.path')),
             'claudeEnabled' => CommitMessageAgent::isConfigured(),
         ]);
     }
 
     /**
-     * The Herd directory with the home directory shortened to a tilde.
+     * The section the request is about, or null for the Laravel sites.
      */
-    private function herdPathForDisplay(): string
+    private function sectionId(): ?int
     {
-        $herdPath = (string) config('herd.path');
-        $home = HerdEnvironment::home();
-
-        if ($home !== '' && str_starts_with($herdPath, $home)) {
-            return '~'.substr($herdPath, strlen($home));
-        }
-
-        return $herdPath;
+        return request()->integer('section') ?: null;
     }
 
     /**
-     * Fetch latest from remote for all visible installations.
+     * The installations the "all" actions work on: the visible ones in the requested section.
+     *
+     * @return Collection<int, Installation>
+     */
+    private function visibleInstallations(): Collection
+    {
+        return Installation::query()
+            ->inSection($this->sectionId())
+            ->where('hidden', false)
+            ->get();
+    }
+
+    /**
+     * Fetch latest from remote for all visible installations in the section.
      */
     public function fetchAll(): JsonResponse
     {
-        $installations = Installation::query()
-            ->where('hidden', false)
-            ->get();
+        $installations = $this->visibleInstallations();
 
         $fetched = 0;
+        $failed = [];
 
         foreach ($installations as $installation) {
             $repository = new GitRepository($installation->path);
@@ -79,7 +91,12 @@ class InstallationController extends Controller
                 continue;
             }
 
-            $repository->fetchAllRemotes();
+            if (! $repository->fetchAllRemotes()->successful()) {
+                $failed[] = $installation->name;
+
+                continue;
+            }
+
             $repository->updateRemoteHead();
 
             // Pull latest changes if working tree is clean and fast-forward is possible
@@ -98,7 +115,7 @@ class InstallationController extends Controller
             $fetched++;
         }
 
-        return response()->json(['success' => true, 'fetched' => $fetched]);
+        return response()->json(['success' => $failed === [], 'fetched' => $fetched, 'failed' => $failed]);
     }
 
     /**
@@ -161,15 +178,15 @@ class InstallationController extends Controller
     }
 
     /**
-     * Commit and push all visible installations in the background.
+     * Commit and push all visible installations in the section in the background.
      */
     public function pushAll(): RedirectResponse
     {
         $command = $this->pushCommand();
 
-        $installations = Installation::query()
-            ->where('hidden', false)
-            ->get();
+        // Folders without their own repository have nothing to push
+        $installations = $this->visibleInstallations()
+            ->filter(fn (Installation $installation): bool => (new GitRepository($installation->path))->isRepository());
 
         foreach ($installations as $installation) {
             $installation->update(['status' => 'pushing', 'progress' => 0, 'current_step' => null, 'output' => null]);
@@ -180,15 +197,13 @@ class InstallationController extends Controller
     }
 
     /**
-     * Run update on all visible installations in the background.
+     * Run update on all visible installations in the section in the background.
      */
     public function updateAll(): RedirectResponse
     {
         // This application goes last, so every other installation is already
         // marked as running by the time its own update checks whether to wait
-        $installations = Installation::query()
-            ->where('hidden', false)
-            ->get()
+        $installations = $this->visibleInstallations()
             ->sortBy(fn (Installation $installation): bool => $installation->isSelf());
 
         foreach ($installations as $installation) {
@@ -249,7 +264,24 @@ class InstallationController extends Controller
         }
 
         Installation::query()
+            ->inSection(null)
             ->whereNotIn('name', $directories)
             ->delete();
+    }
+
+    /**
+     * Drop section projects whose folder was deleted.
+     *
+     * When the parent folder is gone too, the disk or site is more likely
+     * unavailable than deleted, so the hand-picked project is kept.
+     */
+    private function removeMissingProjects(): void
+    {
+        Installation::query()
+            ->whereNotNull('section_id')
+            ->get()
+            ->filter(fn (Installation $project): bool => ! File::isDirectory($project->path)
+                && File::isDirectory(dirname($project->path)))
+            ->each->delete();
     }
 }

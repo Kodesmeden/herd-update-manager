@@ -14,11 +14,9 @@ type CheckResult = {
     output: string;
     checked_at?: string;
 } | null;
-type CheckKey =
-    'git' | 'gh' | 'gh-auth' | 'ssh' | 'composer' | 'php' | 'node' | 'npm';
+type CheckKey = 'git' | 'gh' | 'gh-auth' | 'ssh' | 'composer' | 'node' | 'npm';
 
 const checks: { key: CheckKey; label: string }[] = [
-    { key: 'php', label: 'PHP' },
     { key: 'composer', label: 'Composer' },
     { key: 'node', label: 'Node' },
     { key: 'npm', label: 'NPM' },
@@ -29,7 +27,7 @@ const checks: { key: CheckKey; label: string }[] = [
 ];
 
 const views: { key: ViewKey; label: string; dot: string }[] = [
-    { key: 'all', label: 'All sites', dot: 'bg-muted-foreground/30' },
+    { key: 'all', label: 'All', dot: 'bg-muted-foreground/30' },
     { key: 'dirty', label: 'Uncommitted', dot: 'bg-amber-500' },
     { key: 'behind', label: 'Behind main', dot: 'bg-brand' },
     { key: 'pr', label: 'Open PRs', dot: 'bg-green-500' },
@@ -88,16 +86,20 @@ function checkValue(key: CheckKey, result: NonNullable<CheckResult>): string {
 interface InstallationsRailProps {
     view: ViewKey;
     counts: Record<ViewKey, number>;
+    allLabel: string;
     herdPath: string;
     lastFetch: string | null;
+    fetchError: string | null;
     onViewChange: (view: ViewKey) => void;
 }
 
 export default function InstallationsRail({
     view,
     counts,
+    allLabel,
     herdPath,
     lastFetch,
+    fetchError,
     onViewChange,
 }: InstallationsRailProps) {
     const { appearance, updateAppearance } = useAppearance();
@@ -201,7 +203,9 @@ export default function InstallationsRail({
                             <span
                                 className={`size-1.5 shrink-0 rounded-full ${item.dot}`}
                             />
-                            <span className="flex-1">{item.label}</span>
+                            <span className="min-w-0 flex-1 truncate">
+                                {item.key === 'all' ? allLabel : item.label}
+                            </span>
                             <span
                                 className={`font-mono text-[11.5px] ${active ? 'text-brand' : 'text-muted-foreground/70'}`}
                             >
@@ -301,6 +305,11 @@ export default function InstallationsRail({
                     <span>Last fetch</span>
                     <span>{lastFetch ?? '-'}</span>
                 </div>
+                {fetchError && (
+                    <p className="px-2.5 pt-1 font-mono text-[11px] break-words text-destructive">
+                        {fetchError}
+                    </p>
+                )}
             </div>
         </aside>
     );

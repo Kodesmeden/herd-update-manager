@@ -4,9 +4,12 @@ namespace App\Console\Commands;
 
 use App\Models\Installation;
 use App\Support\HerdEnvironment;
+use App\Support\ProjectUpdateSteps;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Process\ProcessResult;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
 
@@ -15,6 +18,10 @@ use Illuminate\Support\Sleep;
 class UpdateInstallation extends Command
 {
     private const int MAX_WAIT_SECONDS = 1800;
+
+    private const int MAX_CONCURRENT_COMPOSER_UPDATES = 4;
+
+    private const int STEP_TIMEOUT_SECONDS = 600;
 
     /**
      * @return array<int, array{command: string, label: string, progress: int, env?: array<string, string>}>
@@ -54,15 +61,27 @@ class UpdateInstallation extends Command
         $output = '';
         $env = HerdEnvironment::projectEnv();
 
-        foreach ($this->steps($installation->path) as $step) {
-            $installation->update([
-                'current_step' => $step['label'],
-            ]);
+        $steps = $installation->section_id === null
+            ? $this->steps($installation->path)
+            : ProjectUpdateSteps::for($installation->path);
 
-            $result = Process::path($installation->path)
-                ->env(array_merge($env, $step['env'] ?? []))
-                ->timeout(600)
-                ->run($step['command']);
+        if ($steps === []) {
+            $output = 'Nothing to update: the folder has no composer.json or package.json.';
+        }
+
+        foreach ($steps as $step) {
+            $runStep = function () use ($installation, $step, $env): ProcessResult {
+                $installation->update(['current_step' => $step['label']]);
+
+                return Process::path($installation->path)
+                    ->env(array_merge($env, $step['env'] ?? []))
+                    ->timeout(self::STEP_TIMEOUT_SECONDS)
+                    ->run($step['command']);
+            };
+
+            $result = str_starts_with($step['command'], 'composer update')
+                ? $this->runInComposerSlot($installation, $runStep)
+                : $runStep();
 
             $output .= $result->output().$result->errorOutput();
 
@@ -92,6 +111,26 @@ class UpdateInstallation extends Command
         ]);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Run a Composer step once one of the shared slots is free.
+     *
+     * Updating every installation at once opens so many connections that
+     * Packagist requests time out. The slots live in the file store, because
+     * polling the SQLite cache from every process could lock the database.
+     *
+     * @param  callable(): ProcessResult  $runStep
+     */
+    private function runInComposerSlot(Installation $installation, callable $runStep): ProcessResult
+    {
+        $installation->update(['current_step' => 'Waiting for Composer']);
+
+        return Cache::store('file')->funnel('composer-update')
+            ->limit(self::MAX_CONCURRENT_COMPOSER_UPDATES)
+            ->releaseAfter(self::STEP_TIMEOUT_SECONDS + 60)
+            ->block(self::MAX_WAIT_SECONDS)
+            ->then($runStep, $runStep);
     }
 
     /**

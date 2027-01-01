@@ -73,11 +73,17 @@ class GitRepository
     }
 
     /**
-     * Check whether the path is inside a git work tree.
+     * Check whether the path is the root of its own git work tree.
+     *
+     * A folder further down belongs to the surrounding repository, such as a
+     * plugin inside a WordPress site. Committing there would sweep up the whole
+     * site, so it does not count. Git prints an empty prefix only at the root.
      */
     public function isRepository(): bool
     {
-        return $this->run('git rev-parse --is-inside-work-tree', quiet: true)->successful();
+        $result = $this->run('git rev-parse --is-inside-work-tree --show-prefix', quiet: true);
+
+        return $result->successful() && trim(explode("\n", $result->output())[1] ?? '') === '';
     }
 
     /**

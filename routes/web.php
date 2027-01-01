@@ -4,6 +4,7 @@ use App\Http\Controllers\AppInfoController;
 use App\Http\Controllers\DiagnosticsController;
 use App\Http\Controllers\GitController;
 use App\Http\Controllers\InstallationController;
+use App\Http\Controllers\SectionController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [InstallationController::class, 'index'])->name('home');
@@ -27,6 +28,13 @@ Route::get('/installations/{installation}/git/pr-status', [GitController::class,
 Route::post('/installations/{installation}/git/merge', [GitController::class, 'mergePr'])->name('installations.git.merge');
 
 Route::get('/installations/{installation}/app-info', [AppInfoController::class, 'show'])->name('installations.app-info');
+
+Route::get('/sections/suggestions', [SectionController::class, 'suggestions'])->name('sections.suggestions');
+Route::get('/sections/folders', [SectionController::class, 'folders'])->name('sections.folders');
+Route::post('/sections', [SectionController::class, 'store'])->name('sections.store');
+Route::get('/sections/{section}', [SectionController::class, 'show'])->name('sections.show');
+Route::put('/sections/{section}', [SectionController::class, 'update'])->name('sections.update');
+Route::delete('/sections/{section}', [SectionController::class, 'destroy'])->name('sections.destroy');
 
 Route::get('/diagnostics', [DiagnosticsController::class, 'index'])->name('diagnostics.index');
 Route::get('/diagnostics/{check}', [DiagnosticsController::class, 'run'])->name('diagnostics.run');

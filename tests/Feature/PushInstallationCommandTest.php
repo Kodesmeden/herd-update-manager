@@ -4,6 +4,10 @@ use App\Ai\Agents\CommitMessageAgent;
 use App\Models\Installation;
 use Illuminate\Support\Facades\Process;
 
+beforeEach(function () {
+    Process::fake(['git rev-parse --is-inside-work-tree*' => Process::result("true\n\n")]);
+});
+
 it('commits and pushes successfully', function () {
     Process::fake([
         'git rev-parse --abbrev-ref --symbolic-full-name @{upstream}*' => Process::result('origin/main'),
@@ -182,4 +186,17 @@ it('publishes a branch that has no upstream instead of failing on the pull', fun
     // Rebasing without tracking information is what used to abort the push
     Process::assertDidntRun('git pull --rebase');
     Process::assertRan(fn ($process) => str_contains($process->command, "git push --set-upstream origin 'develop'"));
+});
+
+it('refuses to commit a folder that belongs to a surrounding repository', function () {
+    Process::fake(['git rev-parse --is-inside-work-tree*' => Process::result("true\nwp-content/plugins/acme/\n")]);
+
+    $installation = Installation::factory()->create();
+
+    $this->artisan('app:push-installation', ['id' => $installation->id])->assertFailed();
+
+    expect($installation->fresh())
+        ->status->toBe('failed')
+        ->output->toContain('not the root of its own git repository');
+    Process::assertDidntRun('git add --all');
 });

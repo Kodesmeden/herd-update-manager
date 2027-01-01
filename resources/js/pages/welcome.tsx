@@ -5,6 +5,10 @@ import InstallationRow from '@/components/installation-row';
 import type { Installation } from '@/components/installation-row';
 import InstallationsRail from '@/components/installations-rail';
 import type { ViewKey } from '@/components/installations-rail';
+import PhpCliBadge from '@/components/php-cli-badge';
+import SectionDialog from '@/components/section-dialog';
+import SectionTabs from '@/components/section-tabs';
+import type { Section } from '@/components/section-tabs';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -16,11 +20,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import SimpleTooltip from '@/components/ui/simple-tooltip';
+import { useLastFetch } from '@/hooks/use-last-fetch';
 import { getCsrfToken } from '@/lib/utils';
 import type { InstallationMeta } from '@/types/git';
 import {
     fetchAll,
     hide,
+    index,
     push,
     pushAll,
     update,
@@ -31,6 +37,8 @@ interface Props {
     installations: Installation[];
     showHidden: boolean;
     hiddenCount: number;
+    sections: Section[];
+    activeSectionId: number | null;
     herdPath: string;
     claudeEnabled: boolean;
 }
@@ -53,18 +61,26 @@ const DEFAULT_COMMIT_MESSAGE = 'Update';
 const COLUMNS =
     'grid grid-cols-[24px_minmax(210px,1.6fr)_56px_minmax(150px,1.2fr)_116px_minmax(140px,1.8fr)_332px] items-center gap-x-3';
 
-const VIEW_TITLES: Record<ViewKey, string> = {
-    all: 'All sites',
+const VIEW_TITLES: Record<Exclude<ViewKey, 'all'>, string> = {
     dirty: 'Uncommitted changes',
     behind: 'Behind main',
     pr: 'Open pull requests',
     hidden: 'Hidden',
 };
 
-export default function Welcome({
+/**
+ * Every section gets a fresh dashboard, so no filter or selection carries over.
+ */
+export default function Welcome(props: Props) {
+    return <Dashboard key={props.activeSectionId ?? 'sites'} {...props} />;
+}
+
+function Dashboard({
     installations,
     showHidden,
     hiddenCount,
+    sections,
+    activeSectionId,
     herdPath,
     claudeEnabled,
 }: Props) {
@@ -79,7 +95,17 @@ export default function Welcome({
     const [claudeWritesMessage, setClaudeWritesMessage] = useState(true);
     const generateMessage = claudeEnabled && claudeWritesMessage;
     const [fetching, setFetching] = useState(false);
-    const [lastFetch, setLastFetch] = useState<string | null>(null);
+    const [fetchError, setFetchError] = useState<string | null>(null);
+    const { lastFetch, markFetched } = useLastFetch(activeSectionId);
+    const [sectionDialog, setSectionDialog] = useState<
+        'create' | 'edit' | null
+    >(null);
+
+    const activeSection =
+        sections.find((section) => section.id === activeSectionId) ?? null;
+    const sectionQuery = activeSection ? { section: activeSection.id } : {};
+    const allLabel = activeSection?.name ?? 'All sites';
+    const noun = activeSection ? 'project' : 'site';
 
     const handleMeta = useCallback(
         (installationId: number, meta: InstallationMeta) => {
@@ -182,14 +208,17 @@ export default function Welcome({
 
         if (next === 'hidden' && !showHidden) {
             router.get(
-                '/',
-                { show_hidden: 1 },
+                index.url(),
+                { ...sectionQuery, show_hidden: 1 },
                 { preserveScroll: true, preserveState: true },
             );
         }
 
         if (next !== 'hidden' && showHidden) {
-            router.get('/', {}, { preserveScroll: true, preserveState: true });
+            router.get(index.url(), sectionQuery, {
+                preserveScroll: true,
+                preserveState: true,
+            });
         }
     }
 
@@ -207,22 +236,33 @@ export default function Welcome({
 
     async function handleFetchAll() {
         setFetching(true);
+        setFetchError(null);
 
         try {
-            await fetch(fetchAll.url(), {
-                method: 'POST',
-                headers: { 'X-XSRF-TOKEN': getCsrfToken() },
-            });
-            setLastFetch(
-                new Date().toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                }),
+            const response = await fetch(
+                fetchAll.url({ query: sectionQuery }),
+                {
+                    method: 'POST',
+                    headers: { 'X-XSRF-TOKEN': getCsrfToken() },
+                },
             );
-            router.reload();
+
+            if (!response.ok) {
+                throw new Error(`Fetch all returned ${response.status}`);
+            }
+
+            const { failed }: { failed: string[] } = await response.json();
+
+            if (failed.length > 0) {
+                setFetchError(`Failed: ${failed.join(', ')}`);
+            } else {
+                markFetched();
+            }
         } catch {
-            // silently fail
+            setFetchError('Fetch failed');
         }
+
+        router.reload();
 
         setFetching(false);
     }
@@ -259,7 +299,11 @@ export default function Welcome({
     }
 
     function handleUpdateAll() {
-        router.post(updateAll.url(), {}, { preserveScroll: true });
+        router.post(
+            updateAll.url({ query: sectionQuery }),
+            {},
+            { preserveScroll: true },
+        );
     }
 
     function handleUpdateSelected() {
@@ -305,7 +349,9 @@ export default function Welcome({
                 preserveScroll: true,
             });
         } else if (pushDialog.kind === 'all') {
-            router.post(pushAll.url(), data, { preserveScroll: true });
+            router.post(pushAll.url({ query: sectionQuery }), data, {
+                preserveScroll: true,
+            });
         } else {
             postForEach(pushDialog.ids, (id) => push.url(id), data);
         }
@@ -320,8 +366,8 @@ export default function Welcome({
             : pushDialog?.kind === 'one'
               ? `Push ${pushDialog.installation.name}`
               : pushDialog?.kind === 'selected'
-                ? `Push ${pushDialog.ids.length} installations`
-                : 'Push all installations';
+                ? `Push ${pushDialog.ids.length} ${noun}s`
+                : `Push all in ${activeSection?.name ?? 'Laravel sites'}`;
 
     return (
         <>
@@ -331,15 +377,24 @@ export default function Welcome({
                 <InstallationsRail
                     view={view}
                     counts={counts}
+                    allLabel={allLabel}
                     herdPath={herdPath}
                     lastFetch={lastFetch}
+                    fetchError={fetchError}
                     onViewChange={handleViewChange}
                 />
 
                 <main className="flex min-w-[1180px] flex-1 flex-col">
+                    <SectionTabs
+                        sections={sections}
+                        activeSectionId={activeSectionId}
+                        onCreate={() => setSectionDialog('create')}
+                        onEdit={() => setSectionDialog('edit')}
+                    />
+
                     <header className="flex h-[58px] items-center gap-3.5 border-b border-border bg-card px-5">
                         <h1 className="text-[15px] font-semibold">
-                            {VIEW_TITLES[view]}
+                            {view === 'all' ? allLabel : VIEW_TITLES[view]}
                         </h1>
                         <span className="font-mono text-xs text-muted-foreground">
                             {rows.length} of {counts.all}
@@ -348,8 +403,8 @@ export default function Welcome({
                         <div className="ml-3 flex h-8 w-72 items-center gap-2 rounded-lg border border-input bg-background px-2.5">
                             <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                             <input
-                                aria-label="Filter sites"
-                                placeholder="Filter sites"
+                                aria-label={`Filter ${noun}s`}
+                                placeholder={`Filter ${noun}s`}
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
@@ -357,6 +412,8 @@ export default function Welcome({
                         </div>
 
                         <div className="ml-auto flex items-center gap-2">
+                            <PhpCliBadge />
+
                             <SimpleTooltip content="Fetch latest from all remotes">
                                 <Button
                                     variant="outline"
@@ -458,7 +515,9 @@ export default function Welcome({
                                     onCheckedChange={toggleSelectAll}
                                 />
                                 <span>Project</span>
-                                <span>Laravel</span>
+                                <span>
+                                    {activeSection ? 'Version' : 'Laravel'}
+                                </span>
                                 <span>Branch</span>
                                 <span>State</span>
                                 <span>Last commit</span>
@@ -470,7 +529,6 @@ export default function Welcome({
                                     key={installation.id}
                                     installation={installation}
                                     meta={metaMap[installation.id] ?? null}
-                                    herdPath={herdPath}
                                     columns={COLUMNS}
                                     selected={selected.includes(
                                         installation.id,
@@ -497,7 +555,7 @@ export default function Welcome({
                             {rows.length === 0 && (
                                 <p className="py-12 text-center text-[13px] text-muted-foreground">
                                     {query.trim()
-                                        ? `No sites match “${query.trim()}”.`
+                                        ? `No ${noun}s match “${query.trim()}”.`
                                         : 'Nothing in this view right now.'}
                                 </p>
                             )}
@@ -517,6 +575,19 @@ export default function Welcome({
                     </div>
                 </main>
             </div>
+
+            {sectionDialog && (
+                <SectionDialog
+                    section={sectionDialog === 'edit' ? activeSection : null}
+                    onSaved={() => {
+                        // The redirect leaves the hidden view, so follow it
+                        setView('all');
+                        setSelected([]);
+                        setSectionDialog(null);
+                    }}
+                    onClose={() => setSectionDialog(null)}
+                />
+            )}
 
             <Dialog
                 open={pushDialog !== null}
@@ -554,7 +625,7 @@ export default function Welcome({
                             Let Claude write the commit message
                             {pushDialog?.kind === 'all' ||
                             pushDialog?.kind === 'selected'
-                                ? ' for each site'
+                                ? ` for each ${noun}`
                                 : ''}
                         </label>
                     )}

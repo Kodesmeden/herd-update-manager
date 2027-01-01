@@ -35,6 +35,7 @@ export interface Installation {
     id: number;
     name: string;
     path: string;
+    display_path: string;
     hidden: boolean;
     status: 'idle' | 'running' | 'pushing' | 'completed' | 'failed';
     progress: number;
@@ -46,7 +47,6 @@ export interface Installation {
 interface InstallationRowProps {
     installation: Installation;
     meta: InstallationMeta | null;
-    herdPath: string;
     columns: string;
     selected: boolean;
     onSelect: (installationId: number) => void;
@@ -122,7 +122,6 @@ function BranchOption({ branch, info, onSwitch, onDelete }: BranchOptionProps) {
 export default function InstallationRow({
     installation,
     meta,
-    herdPath,
     columns,
     selected,
     onSelect,
@@ -179,7 +178,7 @@ export default function InstallationRow({
     const isBusy =
         installation.status === 'running' || installation.status === 'pushing';
     const displayName = meta?.app_name || installation.name;
-    const laravelVersion = shortLaravelVersion(meta?.laravel_version);
+    const version = meta?.version ?? shortLaravelVersion(meta?.laravel_version);
 
     const git = useGitActions({
         installationId: installation.id,
@@ -317,15 +316,15 @@ export default function InstallationRow({
                         {displayName}
                     </div>
                     <div className="truncate font-mono text-[11px] text-muted-foreground/70">
-                        {herdPath}/{installation.name}
+                        {installation.display_path}
                     </div>
                 </div>
 
-                <span className="font-mono text-[11.5px] text-muted-foreground">
+                <span className="truncate font-mono text-[11.5px] text-muted-foreground">
                     {metaLoading && !meta ? (
                         <Skeleton className="h-3.5 w-8" />
                     ) : (
-                        (laravelVersion ?? '-')
+                        (version ?? '-')
                     )}
                 </span>
 

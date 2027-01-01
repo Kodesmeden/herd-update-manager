@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Installation;
+use App\Models\Section;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;
@@ -250,6 +251,8 @@ it('starts its own update last on update all', function () {
 });
 
 it('sets all visible installations to pushing on push all', function () {
+    Process::fake(['git rev-parse --is-inside-work-tree*' => Process::result("true\n\n")]);
+
     $visible = Installation::factory()->count(2)->create();
     $hidden = Installation::factory()->hidden()->create();
 
@@ -313,6 +316,21 @@ it('leaves the default branch to the ordinary pull when it is already checked ou
     Process::assertDidntRun(fn ($process) => str_starts_with($process->command, 'git fetch origin'));
 });
 
+it('reports the installations whose fetch failed', function () {
+    Process::fake([
+        ...fakeFetchableRepositoryOn('main'),
+        'git fetch --all --prune' => Process::result(errorOutput: 'Could not resolve host: github.com', exitCode: 1),
+    ]);
+
+    $installation = Installation::factory()->create();
+
+    $this->postJson(route('installations.fetch-all'))
+        ->assertSuccessful()
+        ->assertJsonPath('success', false)
+        ->assertJsonPath('fetched', 0)
+        ->assertJsonPath('failed', [$installation->name]);
+});
+
 it('skips directories that are not git repositories', function () {
     Process::fake([
         'git rev-parse --is-inside-work-tree*' => Process::result(output: '', exitCode: 1),
@@ -325,4 +343,46 @@ it('skips directories that are not git repositories', function () {
         ->assertJsonPath('fetched', 0);
 
     Process::assertDidntRun('git fetch --all --prune');
+});
+
+it('shows only the installations of the requested section', function () {
+    $section = Section::factory()->create();
+    $site = Installation::factory()->create();
+    $plugin = Installation::factory()->for($section)->create();
+    fakeSyncFor([$site]);
+
+    $this->get(route('home'))->assertInertia(fn ($page) => $page
+        ->has('installations', 1)
+        ->where('installations.0.id', $site->id)
+        ->where('activeSectionId', null)
+        ->where('sections.0.name', $section->name));
+
+    $this->get(route('home', ['section' => $section->id]))->assertInertia(fn ($page) => $page
+        ->has('installations', 1)
+        ->where('installations.0.id', $plugin->id)
+        ->where('activeSectionId', $section->id));
+});
+
+it('limits the all actions to the requested section', function (string $route) {
+    Process::fake(['git rev-parse --is-inside-work-tree*' => Process::result("true\n\n")]);
+    $section = Section::factory()->create();
+    $site = Installation::factory()->create();
+    $plugin = Installation::factory()->for($section)->create();
+
+    $this->post(route($route, ['section' => $section->id]))->assertRedirect();
+
+    expect(array_column($this->backgroundCommands(), 'installation_id'))->toBe([$plugin->id]);
+
+    $this->post(route($route))->assertRedirect();
+
+    expect(array_column($this->backgroundCommands(), 'installation_id'))->toBe([$plugin->id, $site->id]);
+})->with(['installations.update-all', 'installations.push-all']);
+
+it('leaves folders without their own repository out of push all', function () {
+    Process::fake(['git rev-parse --is-inside-work-tree*' => Process::result("true\nwp-content/plugins/acme/\n")]);
+    $plugin = Installation::factory()->for(Section::factory())->create();
+
+    $this->post(route('installations.push-all', ['section' => $plugin->section_id]))->assertRedirect();
+
+    expect($this->backgroundCommands())->toBe([]);
 });

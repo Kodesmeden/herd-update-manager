@@ -27,6 +27,18 @@ class HerdEnvironment
     }
 
     /**
+     * Shorten the home directory at the start of a path to a tilde.
+     */
+    public static function shortenHome(string $path): string
+    {
+        $home = self::home();
+
+        return $home !== '' && str_starts_with($path, $home)
+            ? '~'.substr($path, strlen($home))
+            : $path;
+    }
+
+    /**
      * Build the full PATH for Herd binaries.
      */
     public static function path(): string

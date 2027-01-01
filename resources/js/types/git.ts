@@ -27,6 +27,7 @@ export interface GitInfoData {
 
 export interface InstallationMeta {
     app_name: string | null;
+    version: string | null;
     laravel_version: string;
     git: GitInfoData;
 }
