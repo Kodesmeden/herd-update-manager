@@ -386,3 +386,27 @@ it('leaves folders without their own repository out of push all', function () {
 
     expect($this->backgroundCommands())->toBe([]);
 });
+
+it('names the sections with work in progress', function () {
+    $section = Section::factory()->create();
+    $site = Installation::factory()->create();
+    Installation::factory()->running()->for($section)->create();
+    Installation::factory()->pushing()->for($section)->create();
+    fakeSyncFor([$site]);
+
+    $this->get(route('home'))->assertInertia(fn ($page) => $page->where('busySectionIds', [$section->id]));
+});
+
+it('still shows an update that finished while another section was open', function () {
+    $plugin = Installation::factory()->completed()->for(Section::factory())->create([
+        'last_updated_at' => now()->subMinute(),
+    ]);
+    fakeSyncFor();
+
+    $this->get(route('home'));
+
+    $this->get(route('home', ['section' => $plugin->section_id]))
+        ->assertInertia(fn ($page) => $page->where('installations.0.status', 'completed'));
+
+    expect($plugin->fresh()->status)->toBe('idle');
+});

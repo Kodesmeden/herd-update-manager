@@ -50,7 +50,7 @@ class GitRepository
         }
 
         $branch = $this->currentBranch();
-        $defaultBranch = $this->defaultBranch();
+        $defaultBranch = $this->localDefaultBranch() ?? $this->defaultBranch();
         $isDefaultBranch = $branch === $defaultBranch;
 
         $aheadOfDefault = ! $isDefaultBranch && $this->commitsAheadOfDefault($branch, $defaultBranch) > 0;
@@ -516,17 +516,32 @@ class GitRepository
             return trim($ghResult->output());
         }
 
-        // Fall back to git symbolic-ref (may be stale)
-        $result = $this->run('git symbolic-ref refs/remotes/origin/HEAD', quiet: true);
+        // Fall back to what git knows locally (may be stale)
+        $localDefaultBranch = $this->localDefaultBranch();
 
-        if ($result->successful()) {
-            return str_replace('refs/remotes/origin/', '', trim($result->output()));
+        if ($localDefaultBranch !== null) {
+            return $localDefaultBranch;
         }
 
         // Final fallback: check branch names
         $branches = trim($this->run('git branch -a')->output());
 
         return str_contains($branches, 'main') ? 'main' : 'master';
+    }
+
+    /**
+     * The default branch as of the last fetch, or null when git has not recorded one.
+     *
+     * Takes milliseconds where GitHub takes half a second, which adds up when
+     * the dashboard asks for every project. Anything that changes a repository
+     * should use defaultBranch() instead.
+     */
+    private function localDefaultBranch(): ?string
+    {
+        $result = $this->run('git symbolic-ref refs/remotes/origin/HEAD', quiet: true);
+        $branch = str_replace('refs/remotes/origin/', '', trim($result->output()));
+
+        return $result->successful() && $branch !== '' ? $branch : null;
     }
 
     /**

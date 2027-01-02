@@ -137,18 +137,30 @@ export default function InstallationRow({
     const dropdownRef = useRef<HTMLDivElement>(null);
     const branchInputRef = useRef<HTMLInputElement>(null);
 
-    const loadMeta = useCallback(() => {
-        return fetch(fetchMeta.url(installation.id))
-            .then((res) => res.json())
-            .then((data: InstallationMeta) => {
-                onMeta(installation.id, data);
-                setMetaLoading(false);
-            })
-            .catch(() => setMetaLoading(false));
-    }, [installation.id, onMeta]);
+    const loadMeta = useCallback(
+        (signal?: AbortSignal) => {
+            return fetch(fetchMeta.url(installation.id), { signal })
+                .then((res) => res.json())
+                .then((data: InstallationMeta) => {
+                    onMeta(installation.id, data);
+                    setMetaLoading(false);
+                })
+                .catch(() => {
+                    if (!signal?.aborted) {
+                        setMetaLoading(false);
+                    }
+                });
+        },
+        [installation.id, onMeta],
+    );
 
+    // Abort when the row leaves the screen, so the requests of one section
+    // do not hold up the next
     useEffect(() => {
-        loadMeta();
+        const controller = new AbortController();
+        loadMeta(controller.signal);
+
+        return () => controller.abort();
     }, [loadMeta]);
 
     // Re-fetch meta when status transitions from busy to done, or when output changes

@@ -39,6 +39,7 @@ interface Props {
     hiddenCount: number;
     sections: Section[];
     activeSectionId: number | null;
+    busySectionIds: (number | null)[];
     herdPath: string;
     claudeEnabled: boolean;
 }
@@ -68,19 +69,13 @@ const VIEW_TITLES: Record<Exclude<ViewKey, 'all'>, string> = {
     hidden: 'Hidden',
 };
 
-/**
- * Every section gets a fresh dashboard, so no filter or selection carries over.
- */
-export default function Welcome(props: Props) {
-    return <Dashboard key={props.activeSectionId ?? 'sites'} {...props} />;
-}
-
-function Dashboard({
+export default function Welcome({
     installations,
     showHidden,
     hiddenCount,
     sections,
     activeSectionId,
+    busySectionIds,
     herdPath,
     claudeEnabled,
 }: Props) {
@@ -94,12 +89,31 @@ function Dashboard({
     const [commitMessage, setCommitMessage] = useState(DEFAULT_COMMIT_MESSAGE);
     const [claudeWritesMessage, setClaudeWritesMessage] = useState(true);
     const generateMessage = claudeEnabled && claudeWritesMessage;
-    const [fetching, setFetching] = useState(false);
-    const [fetchError, setFetchError] = useState<string | null>(null);
+    const [fetchingSections, setFetchingSections] = useState<(number | null)[]>(
+        [],
+    );
+    const fetching = fetchingSections.includes(activeSectionId);
+    const [fetchErrors, setFetchErrors] = useState<
+        Record<string, string | null>
+    >({});
+    const fetchError = fetchErrors[String(activeSectionId)] ?? null;
     const { lastFetch, markFetched } = useLastFetch(activeSectionId);
     const [sectionDialog, setSectionDialog] = useState<
         'create' | 'edit' | null
     >(null);
+
+    // The page stays mounted between sections, which keeps the loaded project
+    // info and a running fetch. Filters, selection and dialogs start over.
+    const [shownSectionId, setShownSectionId] = useState(activeSectionId);
+
+    if (shownSectionId !== activeSectionId) {
+        setShownSectionId(activeSectionId);
+        setView(showHidden ? 'hidden' : 'all');
+        setQuery('');
+        setSelected([]);
+        setPushDialog(null);
+        setSectionDialog(null);
+    }
 
     const activeSection =
         sections.find((section) => section.id === activeSectionId) ?? null;
@@ -178,16 +192,18 @@ function Dashboard({
     const hasRecentStatus = installations.some((i) => i.status !== 'idle');
     const anyHasChanges = visible.some((i) => metaMap[i.id]?.git?.has_changes);
 
+    const shouldPoll = hasRecentStatus || busySectionIds.length > 0;
+
     const { stop, start } = usePoll(2000, {}, { autoStart: false });
 
-    // Only poll while a background job is in flight
+    // Only poll while a background job is in flight, in this section or another
     useEffect(() => {
-        if (hasRecentStatus) {
+        if (shouldPoll) {
             start();
         } else {
             stop();
         }
-    }, [hasRecentStatus, start, stop]);
+    }, [shouldPoll, start, stop]);
 
     // Updating this app rebuilds its own assets. Inertia keeps the current page
     // when a background poll meets the new asset version, so every poll after
@@ -235,7 +251,11 @@ function Dashboard({
     }
 
     async function handleFetchAll() {
-        setFetching(true);
+        const sectionId = activeSectionId;
+        const setFetchError = (error: string | null) =>
+            setFetchErrors((prev) => ({ ...prev, [String(sectionId)]: error }));
+
+        setFetchingSections((prev) => [...prev, sectionId]);
         setFetchError(null);
 
         try {
@@ -264,7 +284,7 @@ function Dashboard({
 
         router.reload();
 
-        setFetching(false);
+        setFetchingSections((prev) => prev.filter((id) => id !== sectionId));
     }
 
     /**
@@ -388,6 +408,10 @@ function Dashboard({
                     <SectionTabs
                         sections={sections}
                         activeSectionId={activeSectionId}
+                        busySectionIds={[
+                            ...busySectionIds,
+                            ...fetchingSections,
+                        ]}
                         onCreate={() => setSectionDialog('create')}
                         onEdit={() => setSectionDialog('edit')}
                     />
@@ -566,7 +590,7 @@ function Dashboard({
                                     behind main · {counts.pr} open PR
                                 </span>
                                 <span>
-                                    {hasRecentStatus
+                                    {shouldPoll
                                         ? 'Refreshing every 2s while a job runs'
                                         : 'Idle'}
                                 </span>

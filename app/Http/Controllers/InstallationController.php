@@ -29,11 +29,6 @@ class InstallationController extends Controller
 
         $section = Section::query()->find($this->sectionId());
 
-        Installation::query()
-            ->where('status', 'completed')
-            ->where('last_updated_at', '<', now()->subSeconds(10))
-            ->update(['status' => 'idle', 'progress' => 0, 'current_step' => null]);
-
         $showHidden = (bool) request()->query('show_hidden');
 
         $query = Installation::query()->inSection($section?->id)->orderBy('name');
@@ -42,12 +37,26 @@ class InstallationController extends Controller
             $query->where('hidden', false);
         }
 
+        $installations = $query->get();
+
+        // Reset only what this response shows, and only after reading it, so an
+        // update that finishes while another section is open is still seen once
+        Installation::query()
+            ->whereKey($installations->modelKeys())
+            ->where('status', 'completed')
+            ->where('last_updated_at', '<', now()->subSeconds(10))
+            ->update(['status' => 'idle', 'progress' => 0, 'current_step' => null]);
+
         return Inertia::render('welcome', [
-            'installations' => $query->get(),
+            'installations' => $installations,
             'showHidden' => $showHidden,
             'hiddenCount' => Installation::query()->inSection($section?->id)->where('hidden', true)->count(),
             'sections' => Section::query()->orderBy('id')->get(['id', 'name']),
             'activeSectionId' => $section?->id,
+            'busySectionIds' => Installation::query()
+                ->whereIn('status', ['running', 'pushing'])
+                ->distinct()
+                ->pluck('section_id'),
             'herdPath' => HerdEnvironment::shortenHome((string) config('herd.path')),
             'claudeEnabled' => CommitMessageAgent::isConfigured(),
         ]);

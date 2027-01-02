@@ -176,3 +176,16 @@ it('returns the name and version a WordPress project in a section declares', fun
     'plugin' => ['toolkit.php', "<?php\n/**\n * Plugin Name: Acme Toolkit\n * Version: 2.4.1\n */"],
     'theme' => ['style.css', "/*\nTheme Name: Acme Toolkit\nVersion: 2.4.1\n*/"],
 ]);
+
+it('reads the default branch locally instead of asking GitHub', function () {
+    Process::fake(['git symbolic-ref*' => Process::result('refs/remotes/origin/trunk')]);
+    fakeCleanRepository('trunk');
+    $installation = installationWithFiles();
+
+    $this->getJson(route('installations.app-info', $installation))
+        ->assertSuccessful()
+        ->assertJsonPath('git.default_branch', 'trunk')
+        ->assertJsonPath('git.is_main_branch', true);
+
+    Process::assertDidntRun(fn ($process) => str_starts_with($process->command, 'gh repo view'));
+});
